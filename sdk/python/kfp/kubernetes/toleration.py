@@ -41,6 +41,33 @@ def _validate_toleration_field(name: str, value, valid_values: tuple):
         )
 
 
+def _validate_toleration_combination(
+    key: Optional[str],
+    operator: Optional[str],
+    value: Optional[str],
+    effect: Optional[str],
+    toleration_seconds: Optional[int],
+):
+    # Mirrors Kubernetes' ValidateTolerations, which rejects the whole pod.
+    if not key and operator != 'Exists':
+        raise ValueError(
+            "Invalid toleration: operator must be 'Exists' when key is empty, "
+            f'got operator {operator!r}. Set a key, or use '
+            "operator='Exists' without a value to tolerate all taints."
+        )
+    if operator == 'Exists' and value:
+        raise ValueError(
+            "Invalid toleration: value must be empty when operator is 'Exists', "
+            f"got value {value!r}. Remove the value, or use operator='Equal'."
+        )
+    if toleration_seconds is not None and effect != 'NoExecute':
+        raise ValueError(
+            "Invalid toleration: effect must be 'NoExecute' when "
+            f'toleration_seconds is set, got effect {effect!r}. Set '
+            "effect='NoExecute', or remove toleration_seconds."
+        )
+
+
 def add_toleration(
     task: PipelineTask,
     key: Optional[str] = None,
@@ -58,8 +85,9 @@ def add_toleration(
             Pipeline task.
         key:
             key is the taint key that the toleration applies to. Empty means
-            match all taint keys. If the key is empty, operator must be "Exists";
-            this combination means to match all values and all keys.
+            match all taint keys. If the key is empty, operator must be "Exists"
+            (otherwise ``ValueError`` is raised); this combination means to
+            match all values and all keys.
         operator:
             operator represents a key's relationship to the value. Valid
             operators are "Exists", "Equal", "Gt" and "Lt". Defaults to
@@ -71,8 +99,8 @@ def add_toleration(
             other value raises ``ValueError``.
         value:
             value is the taint value the toleration matches to. If the operator
-            is "Exists", the value should be empty, otherwise just a regular
-            string.
+            is "Exists", the value must be empty (otherwise ``ValueError`` is
+            raised); otherwise it is a regular string.
         effect:
             effect indicates the taint effect to match. Empty means match all
             taint effects. When specified, allowed values are NoSchedule,
@@ -80,8 +108,8 @@ def add_toleration(
             ``ValueError``.
         toleration_seconds:
             toleration_seconds represents the period of time the toleration
-            (which must be of effect NoExecute, otherwise this field is ignored)
-            tolerates the taint. By default, it is not set, which means tolerate
+            (which must be of effect NoExecute, otherwise ``ValueError`` is
+            raised) tolerates the taint. By default, it is not set, which means tolerate
             the taint forever (do not evict). Zero and negative values will be
             treated as 0 (evict immediately) by the system.
 
@@ -93,6 +121,9 @@ def add_toleration(
         'operator', operator, _VALID_TOLERATION_OPERATORS
     )
     _validate_toleration_field('effect', effect, _VALID_TOLERATION_EFFECTS)
+    _validate_toleration_combination(
+        key, operator, value, effect, toleration_seconds
+    )
 
     msg = common.get_existing_kubernetes_config_as_message(task)
     msg.tolerations.append(

@@ -761,6 +761,64 @@ class TestTolerationsJSON:
                 kubernetes.add_toleration(comp(), key='k', effect='Bad')
 
     @pytest.mark.parametrize(
+        'kwargs,message',
+        [
+            (
+                {'key': 'k', 'operator': 'Exists', 'value': 'v'},
+                "value must be empty when operator is 'Exists'",
+            ),
+            (
+                {'key': None, 'operator': 'Equal', 'value': 'v'},
+                "operator must be 'Exists' when key is empty",
+            ),
+            ({'value': 'v'}, "operator must be 'Exists' when key is empty"),
+            (
+                {
+                    'key': 'k',
+                    'operator': 'Exists',
+                    'effect': 'NoSchedule',
+                    'toleration_seconds': 30,
+                },
+                "effect must be 'NoExecute' when toleration_seconds is set",
+            ),
+            (
+                {'key': 'k', 'operator': 'Exists', 'toleration_seconds': 30},
+                "effect must be 'NoExecute' when toleration_seconds is set",
+            ),
+        ],
+    )
+    def test_combination_rejected_by_kubernetes_raises(self, kwargs, message):
+        with pytest.raises(ValueError, match=message):
+
+            @dsl.pipeline
+            def my_pipeline():
+                kubernetes.add_toleration(comp(), **kwargs)
+
+    def test_static_json_combination_rejected_by_kubernetes_raises(self):
+        with pytest.raises(
+            ValueError, match="value must be empty when operator is 'Exists'"
+        ):
+
+            @dsl.pipeline
+            def my_pipeline():
+                kubernetes.add_toleration_json(
+                    comp(), {'key': 'k', 'operator': 'Exists', 'value': 'v'}
+                )
+
+    def test_empty_key_with_exists_matches_all_taints(self):
+
+        @dsl.pipeline
+        def my_pipeline():
+            kubernetes.add_toleration(comp(), operator='Exists')
+
+        tolerations = json_format.MessageToDict(my_pipeline.platform_spec)[
+            'platforms'
+        ]['kubernetes']['deploymentSpec']['executors']['exec-comp'][
+            'tolerations'
+        ]
+        assert tolerations == [{'operator': 'Exists'}]
+
+    @pytest.mark.parametrize(
         'toleration_json',
         [
             {'key': 'k', 'operator': 'Bad'},

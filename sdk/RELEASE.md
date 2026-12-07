@@ -81,6 +81,10 @@
 
 ## Bug fixes and other changes
 
+* `kubernetes.add_toleration` and static `add_toleration_json` input now raise
+  `ValueError` for tolerations that Kubernetes rejects at pod creation: a value
+  with `operator='Exists'`, an empty key without `operator='Exists'`, and
+  `toleration_seconds` without `effect='NoExecute'`.
 * Reject non-finite float values (`nan`, `inf`, `-inf`) in `dsl.If`, `dsl.Elif` and
   `dsl.Condition` comparisons with a clear `ValueError` at compile time, instead of
   generating an invalid CEL condition.
