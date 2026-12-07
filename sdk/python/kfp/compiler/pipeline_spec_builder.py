@@ -736,6 +736,33 @@ def build_importer_spec_for_task(
     return importer_spec
 
 
+def _validate_request_not_above_limit(
+    task_name: str,
+    resource_name: str,
+    request: Optional[str],
+    request_value: float,
+    limit: Optional[str],
+    limit_value: float,
+) -> None:
+    """Raises if a constant resource request exceeds its constant limit.
+
+    Kubernetes rejects such pods at creation time. Values from pipeline
+    parameters are only known at runtime and are not compared; the
+    numeric values are 0 for them.
+    """
+    if not request_value or not limit_value:
+        return
+    if request_value > limit_value and not math.isclose(
+        request_value, limit_value
+    ):
+        raise ValueError(
+            f'Task {task_name!r}: {resource_name} request {request!r} is '
+            f'greater than {resource_name} limit {limit!r}. Kubernetes rejects '
+            'pods whose request exceeds the limit; lower the request or raise '
+            'the limit.'
+        )
+
+
 def build_container_spec_for_task(
     task: pipeline_task.PipelineTask,
 ) -> pipeline_spec_pb2.PipelineDeploymentConfig.PipelineContainerSpec:
@@ -937,6 +964,22 @@ def build_container_spec_for_task(
                         task.container_spec.resources.memory_limit
                     )
                 )
+        _validate_request_not_above_limit(
+            task.name,
+            'CPU',
+            task.container_spec.resources.cpu_request,
+            container_spec.resources.cpu_request,
+            task.container_spec.resources.cpu_limit,
+            container_spec.resources.cpu_limit,
+        )
+        _validate_request_not_above_limit(
+            task.name,
+            'memory',
+            task.container_spec.resources.memory_request,
+            container_spec.resources.memory_request,
+            task.container_spec.resources.memory_limit,
+            container_spec.resources.memory_limit,
+        )
         if task.container_spec.resources.accelerator_count is not None:
             ac_type = None
             ac_type_placholder = convert_to_placeholder(

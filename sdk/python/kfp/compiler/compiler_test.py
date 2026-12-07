@@ -5336,6 +5336,66 @@ class TestResourceConfig(unittest.TestCase):
         self.assertIn('resourceCount', resources['accelerator'])
         self.assertNotIn('count', resources['accelerator'])
 
+    def test_cpu_request_above_limit_raises(self):
+        for request, limit in [('4', '1'), ('1500m', '1'), ('2', '1999m')]:
+            with self.subTest(request=request, limit=limit):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    rf"Task 'return-1': CPU request '{request}' is greater "
+                    rf"than CPU limit '{limit}'",
+                ):
+
+                    @dsl.pipeline
+                    def simple_pipeline():
+                        return_1().set_cpu_request(request).set_cpu_limit(limit)
+
+    def test_memory_request_above_limit_raises(self):
+        for request, limit in [
+            ('4Gi', '1Gi'),
+            ('2G', '1Gi'),
+            ('1025Mi', '1Gi'),
+        ]:
+            with self.subTest(request=request, limit=limit):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    rf"Task 'return-1': memory request '{request}' is greater "
+                    rf"than memory limit '{limit}'",
+                ):
+
+                    @dsl.pipeline
+                    def simple_pipeline():
+                        return_1().set_memory_limit(limit).set_memory_request(
+                            request
+                        )
+
+    def test_request_equal_to_limit_in_different_units_compiles(self):
+
+        @dsl.pipeline
+        def simple_pipeline():
+            return_1().set_cpu_request('500m').set_cpu_limit(
+                '0.5'
+            ).set_memory_request('1024Mi').set_memory_limit('1Gi')
+
+        resources = json_format.MessageToDict(simple_pipeline.pipeline_spec)[
+            'deploymentSpec'
+        ]['executors']['exec-return-1']['container']['resources']
+        self.assertEqual(resources['resourceCpuRequest'], '500m')
+        self.assertEqual(resources['resourceMemoryRequest'], '1024Mi')
+
+    def test_request_from_input_parameter_is_not_compared(self):
+
+        @dsl.pipeline
+        def simple_pipeline(cpu_request: str, memory_request: str):
+            return_1().set_cpu_request(cpu_request).set_cpu_limit(
+                '1'
+            ).set_memory_request(memory_request).set_memory_limit('1Gi')
+
+        resources = json_format.MessageToDict(simple_pipeline.pipeline_spec)[
+            'deploymentSpec'
+        ]['executors']['exec-return-1']['container']['resources']
+        self.assertEqual(resources['resourceCpuLimit'], '1')
+        self.assertNotIn('cpuRequest', resources)
+
 
 class TestPlatformConfig(unittest.TestCase):
     def test_no_platform_config(self):

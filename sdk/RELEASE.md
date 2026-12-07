@@ -81,6 +81,9 @@
 
 ## Bug fixes and other changes
 
+* Compiling a pipeline now raises `ValueError` when a task's constant CPU or
+  memory request is greater than its limit, instead of producing a pod that
+  Kubernetes rejects at runtime.
 * Reject non-finite float values (`nan`, `inf`, `-inf`) in `dsl.If`, `dsl.Elif` and
   `dsl.Condition` comparisons with a clear `ValueError` at compile time, instead of
   generating an invalid CEL condition.
