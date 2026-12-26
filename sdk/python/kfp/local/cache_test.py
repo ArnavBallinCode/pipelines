@@ -175,6 +175,7 @@ class LocalCachePutGetTest(unittest.TestCase):
             {'out': {**artifact_list, 'artifacts': [artifact, None]}},
             {'out': {**artifact_list, 'artifacts': [{}]}},
             {'out': {'__kfp_artifact__': True}},
+            {'out': {'__kfp_artifact__': 'escaped_dict', 'value': []}},
             {'out': {**artifact, 'uri': 42}},
             {'out': {**artifact, 'schema_title': []}},
             {'out': {**artifact, 'metadata': 'invalid'}},
@@ -192,6 +193,29 @@ class LocalCachePutGetTest(unittest.TestCase):
         self.assertEqual(outputs['params'], params)
         self.assertIsInstance(outputs['datasets'][0], dsl.Dataset)
         self.assertEqual(outputs['datasets'][0].uri, dataset.uri)
+
+    def test_undecodable_entry_is_a_miss(self) -> None:
+        with open(os.path.join(self.tmpdir, 'k.json'), 'wb') as f:
+            f.write(b'\xff')
+        self.assertIsNone(self.cache.get('k'))
+
+    def test_roundtrip_artifact_with_null_metadata(self) -> None:
+        dataset = dsl.Dataset(uri='gs://bucket/data')
+        dataset.metadata = None
+        self.cache.put('k', {'out': dataset})
+        restored = self.cache.get('k')['out']
+        self.assertIsInstance(restored, dsl.Dataset)
+        self.assertEqual(restored.metadata, {})
+
+    def test_roundtrip_parameter_with_reserved_keys(self) -> None:
+        for param in (
+            {'__kfp_artifact__': True, 'uri': 'user data'},
+            {'__kfp_artifact_list__': True, 'artifacts': []},
+            {'__kfp_artifact__': 'escaped_dict', 'value': {'key': 1}},
+        ):
+            with self.subTest(param=param):
+                self.cache.put('k', {'out': param})
+                self.assertEqual(self.cache.get('k'), {'out': param})
 
     def test_roundtrip_parameters(self):
         outputs = {'out_str': 'hello', 'out_int': 42, 'out_list': [1, 2, 3]}

@@ -124,9 +124,9 @@ class LocalCache:
             if not os.path.exists(entry_path):
                 return None
             try:
-                with open(entry_path) as f:
+                with open(entry_path, encoding='utf-8') as f:
                     serialized = json.load(f)
-            except (OSError, json.JSONDecodeError) as e:
+            except (OSError, ValueError) as e:
                 logging.warning(f'Failed to read cache entry {entry_path}: {e}')
                 return None
 
@@ -172,6 +172,12 @@ class LocalCache:
 
     @staticmethod
     def _serialize_output(value: Any) -> Any:
+        # Escape only dictionaries that the reader would interpret as artifacts.
+        # Using an existing reserved key keeps ordinary legacy dicts unambiguous.
+        if isinstance(value, dict) and (
+            value.get(_ARTIFACT_MARKER) or value.get(_ARTIFACT_LIST_MARKER)
+        ):
+            return {_ARTIFACT_MARKER: 'escaped_dict', 'value': value}
         if isinstance(value, dsl.Artifact):
             return LocalCache._serialize_artifact(value)
         if (
@@ -193,13 +199,13 @@ class LocalCache:
             'schema_version': type(artifact).schema_version,
             'name': artifact.name,
             'uri': artifact.uri,
-            'metadata': artifact.metadata,
+            'metadata': {} if artifact.metadata is None else artifact.metadata,
         }
 
     @staticmethod
     def _deserialize_outputs(serialized: Any) -> Dict[str, Any]:
         if not isinstance(serialized, dict):
-            raise ValueError('Expected a mapping of output names to values.')
+            raise ValueError('Expected a mapping of output names to values')
         return {
             k: LocalCache._deserialize_output(v) for k, v in serialized.items()
         }
@@ -207,11 +213,15 @@ class LocalCache:
     @staticmethod
     def _deserialize_output(value: Any) -> Any:
         if isinstance(value, dict) and value.get(_ARTIFACT_MARKER):
+            if value[_ARTIFACT_MARKER] == 'escaped_dict':
+                if not isinstance(value.get('value'), dict):
+                    raise ValueError('Invalid escaped dictionary parameter')
+                return value['value']
             return LocalCache._deserialize_artifact(value)
         if isinstance(value, dict) and value.get(_ARTIFACT_LIST_MARKER):
             artifacts = value.get('artifacts')
             if not isinstance(artifacts, list):
-                raise ValueError('Expected a list of cached artifacts.')
+                raise ValueError('Expected a list of cached artifacts')
             return [LocalCache._deserialize_artifact(a) for a in artifacts]
         return value
 
@@ -225,7 +235,7 @@ class LocalCache:
             or not isinstance(data.get('schema_title'), str)
             or not isinstance(data.get('metadata'), dict)
         ):
-            raise ValueError('Invalid cached artifact record.')
+            raise ValueError('Invalid cached artifact record')
         uri = data['uri']
         # Treat missing local-file artifacts as a cache miss. Remote
         # artifacts (gs://, s3://, etc.) we have to trust.
