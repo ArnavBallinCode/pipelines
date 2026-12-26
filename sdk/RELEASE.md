@@ -122,6 +122,10 @@
 
 ## Bug fixes and other changes
 
+* With local caching enabled, a malformed cache entry now causes the task to
+  run again and replace the entry on success. Previously, reading the entry
+  could stop the pipeline or return incomplete artifact outputs.
+
 * Reject non-finite float values (`nan`, `inf`, `-inf`) in `dsl.If`, `dsl.Elif` and
   `dsl.Condition` comparisons with a clear `ValueError` at compile time, instead of
   generating an invalid CEL condition.

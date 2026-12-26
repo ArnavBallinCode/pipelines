@@ -117,8 +117,7 @@ class LocalCache:
     def get(self, key: str) -> Optional[Dict[str, Any]]:
         """Retrieves cached outputs for `key`, or None on cache miss.
 
-        Returns None if the cache entry references an artifact file that
-        no longer exists on disk (to avoid returning stale/broken URIs).
+        Malformed entries and missing local artifacts count as misses.
         """
         entry_path = self._entry_path(key)
         with self._lock:
@@ -133,6 +132,13 @@ class LocalCache:
 
         try:
             return self._deserialize_outputs(serialized)
+        except ValueError as e:
+            logging.warning(
+                'Invalid cache entry %s: %s. Treating as cache miss.',
+                entry_path,
+                e,
+            )
+            return None
         except _MissingArtifactError as e:
             logging.info(
                 f'Cache entry for key {key} references missing artifact '
@@ -191,7 +197,9 @@ class LocalCache:
         }
 
     @staticmethod
-    def _deserialize_outputs(serialized: Dict[str, Any]) -> Dict[str, Any]:
+    def _deserialize_outputs(serialized: Any) -> Dict[str, Any]:
+        if not isinstance(serialized, dict):
+            raise ValueError('Expected a mapping of output names to values.')
         return {
             k: LocalCache._deserialize_output(v) for k, v in serialized.items()
         }
@@ -201,26 +209,33 @@ class LocalCache:
         if isinstance(value, dict) and value.get(_ARTIFACT_MARKER):
             return LocalCache._deserialize_artifact(value)
         if isinstance(value, dict) and value.get(_ARTIFACT_LIST_MARKER):
-            return [
-                LocalCache._deserialize_artifact(a)
-                for a in value.get('artifacts', [])
-            ]
+            artifacts = value.get('artifacts')
+            if not isinstance(artifacts, list):
+                raise ValueError('Expected a list of cached artifacts.')
+            return [LocalCache._deserialize_artifact(a) for a in artifacts]
         return value
 
     @staticmethod
-    def _deserialize_artifact(data: Dict[str, Any]) -> dsl.Artifact:
-        uri = data.get('uri', '')
+    def _deserialize_artifact(data: Any) -> dsl.Artifact:
+        if (
+            not isinstance(data, dict)
+            or data.get(_ARTIFACT_MARKER) is not True
+            or not isinstance(data.get('uri'), str)
+            or not isinstance(data.get('name'), str)
+            or not isinstance(data.get('schema_title'), str)
+            or not isinstance(data.get('metadata'), dict)
+        ):
+            raise ValueError('Invalid cached artifact record.')
+        uri = data['uri']
         # Treat missing local-file artifacts as a cache miss. Remote
         # artifacts (gs://, s3://, etc.) we have to trust.
         if uri and not _is_remote_uri(uri) and not os.path.exists(uri):
             raise _MissingArtifactError(uri)
         runtime_artifact = {
-            'name': data.get('name', ''),
+            'name': data['name'],
             'uri': uri,
-            'metadata': data.get('metadata', {}) or {},
-            'type': {
-                'schemaTitle': data.get('schema_title', 'system.Artifact'),
-            },
+            'metadata': data['metadata'],
+            'type': {'schemaTitle': data['schema_title']},
         }
         return executor.create_artifact_instance(runtime_artifact)
 
