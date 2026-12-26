@@ -112,7 +112,9 @@ class LocalCache:
     # ----- read/write -----
 
     def _entry_path(self, key: str) -> str:
-        return os.path.join(self.cache_root, f'{key}.json')
+        # Older SDKs read <key>.json and mistake escaped dictionaries for
+        # artifacts. Keep the two formats separate even on rollback.
+        return os.path.join(self.cache_root, f'{key}.v2.json')
 
     def get(self, key: str) -> Optional[Dict[str, Any]]:
         """Retrieves cached outputs for `key`, or None on cache miss.
@@ -173,7 +175,6 @@ class LocalCache:
     @staticmethod
     def _serialize_output(value: Any) -> Any:
         # Escape only dictionaries that the reader would interpret as artifacts.
-        # Using an existing reserved key keeps ordinary legacy dicts unambiguous.
         if isinstance(value, dict) and (
             value.get(_ARTIFACT_MARKER) or value.get(_ARTIFACT_LIST_MARKER)
         ):

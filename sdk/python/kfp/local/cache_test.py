@@ -163,7 +163,7 @@ class LocalCachePutGetTest(unittest.TestCase):
 
     def test_malformed_entry_is_a_miss(self) -> None:
         self.cache.put('k', {'out': dsl.Dataset(uri='gs://bucket/data')})
-        entry_path = os.path.join(self.tmpdir, 'k.json')
+        entry_path = self.cache._entry_path('k')
         with open(entry_path) as f:
             artifact = json.load(f)['out']
         artifact_list = {'__kfp_artifact_list__': True}
@@ -195,7 +195,7 @@ class LocalCachePutGetTest(unittest.TestCase):
         self.assertEqual(outputs['datasets'][0].uri, dataset.uri)
 
     def test_undecodable_entry_is_a_miss(self) -> None:
-        with open(os.path.join(self.tmpdir, 'k.json'), 'wb') as f:
+        with open(self.cache._entry_path('k'), 'wb') as f:
             f.write(b'\xff')
         self.assertIsNone(self.cache.get('k'))
 
@@ -216,6 +216,18 @@ class LocalCachePutGetTest(unittest.TestCase):
             with self.subTest(param=param):
                 self.cache.put('k', {'out': param})
                 self.assertEqual(self.cache.get('k'), {'out': param})
+
+    def test_escaped_dict_is_isolated_from_legacy_readers(self) -> None:
+        legacy_path = os.path.join(self.tmpdir, 'k.json')
+        legacy = {'out': {'__kfp_artifact__': True, 'uri': 'missing'}}
+        with open(legacy_path, 'w') as f:
+            json.dump(legacy, f)
+
+        self.cache.put('k', legacy)
+        self.assertEqual(self.cache.get('k'), legacy)
+        # An older reader would mistake the wrapper for an empty artifact.
+        with open(legacy_path) as f:
+            self.assertEqual(json.load(f), legacy)
 
     def test_roundtrip_parameters(self):
         outputs = {'out_str': 'hello', 'out_int': 42, 'out_list': [1, 2, 3]}
