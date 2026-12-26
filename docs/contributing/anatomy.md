@@ -88,7 +88,7 @@ sequenceDiagram
     end
     W-->>P: Final Workflow event
     P->>API: ReportWorkflow
-    UI->>API: GetRun
+    UI->>API: GetRun(view=FULL)
     API-->>UI: Run state and task details
 ```
 
