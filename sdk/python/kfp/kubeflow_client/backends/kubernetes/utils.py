@@ -123,6 +123,63 @@ def discover_host(namespace: str) -> str:
     return fallback
 
 
+def resolve_control_plane_namespace() -> str:
+    """Return the namespace where Kubeflow Pipelines is installed.
+
+    This is separate from the user namespace that runs and pipelines use.
+
+    Resolution order:
+        1. ``KUBEFLOW_PIPELINES_NAMESPACE`` environment variable.
+        2. ``KUBEFLOW_SYSTEM_NAMESPACE`` environment variable, shared by all
+           Kubeflow components.
+        3. Fallback: ``"kubeflow"``.
+    """
+    return (
+        os.environ.get(constants.CONTROL_PLANE_NAMESPACE_ENV)
+        or os.environ.get(constants.SYSTEM_NAMESPACE_ENV)
+        or constants.DEFAULT_NAMESPACE
+    )
+
+
+def read_control_plane_version(namespace: str) -> str | None:
+    """Read the installed KFP version from the public ConfigMap.
+
+    Returns:
+        The published version, or ``None`` when no Kubernetes configuration is
+        available to read it with.
+
+    Raises:
+        KeyError: If the ConfigMap does not publish a version.
+        kubernetes.client.ApiException: If the ConfigMap cannot be read.
+    """
+    try:
+        import kubernetes as k8s
+    except ImportError:
+        logger.debug('kubernetes package not installed.')
+        return None
+
+    # A dedicated configuration keeps the process-wide default unchanged.
+    k8s_config = k8s.client.Configuration()
+    try:
+        k8s.config.load_incluster_config(client_configuration=k8s_config)
+    except (k8s.config.ConfigException, FileNotFoundError):
+        try:
+            k8s.config.load_kube_config(client_configuration=k8s_config)
+        except (k8s.config.ConfigException, FileNotFoundError):
+            logger.debug('Kubernetes config not available.', exc_info=True)
+            return None
+
+    with k8s.client.ApiClient(k8s_config) as api_client:
+        config_map = k8s.client.CoreV1Api(
+            api_client
+        ).read_namespaced_config_map(
+            name=constants.PUBLIC_CONFIG_MAP_NAME,
+            namespace=namespace,
+            _request_timeout=constants.PUBLIC_CONFIG_MAP_TIMEOUT_SECONDS,
+        )
+    return (config_map.data or {})[constants.PUBLIC_CONFIG_MAP_VERSION_KEY]
+
+
 def resolve_namespace(configured_namespace: str | None) -> str:
     """Return the configured namespace, auto-detecting if needed.
 
