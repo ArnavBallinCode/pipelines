@@ -34,6 +34,12 @@
   or a larger value for slow clusters. The health check no longer sleeps after
   its final failed attempt.
 
+* `PipelinesClient` reads the installed KFP version from the
+  `kubeflow-pipelines-public` ConfigMap when it is created with an
+  auto-discovered endpoint, and logs a warning if the version is not available.
+  The ConfigMap is looked up in `KUBEFLOW_PIPELINES_NAMESPACE`, then
+  `KUBEFLOW_SYSTEM_NAMESPACE`, then `kubeflow`.
+
 * Static fan-in ([#11930](https://github.com/kubeflow/pipelines/issues/11930)):
   a Python list of task outputs and pipeline inputs can be passed to a list
   input, and the component receives the values in list order, repeats

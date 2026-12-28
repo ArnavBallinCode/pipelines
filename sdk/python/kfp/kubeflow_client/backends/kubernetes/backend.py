@@ -123,7 +123,15 @@ class KubernetesBackend:
         auth.refresh_credentials(self._api_config)
 
     def verify_backend(self) -> None:
-        """Verify that the KFP API server is reachable.
+        """Verify that the KFP control plane is available.
+
+        Checks that the API server is reachable and that the control plane
+        publishes its version in the ``kubeflow-pipelines-public`` ConfigMap.
+        Version compatibility is not enforced.
+
+        The ConfigMap is only read when the API server was auto-discovered. An
+        explicit endpoint may belong to a different cluster than the current
+        Kubernetes configuration.
 
         Logs a warning on failure but never raises, matching the
         TrainerClient.verify_backend() pattern.
@@ -137,6 +145,29 @@ class KubernetesBackend:
                 self._api_config.host,
                 e,
             )
+            return
+
+        if self._config.base_url or os.environ.get(
+            backend_constants.ENDPOINT_ENV
+        ):
+            return
+
+        namespace = utils.resolve_control_plane_namespace()
+        try:
+            version = utils.read_control_plane_version(namespace)
+        except Exception as e:
+            logger.warning(
+                'KFP control plane version is not available: could not read '
+                '%r from ConfigMap %r in namespace %r: %s. If KFP is installed '
+                'in a different namespace, set the %s environment variable.',
+                backend_constants.PUBLIC_CONFIG_MAP_VERSION_KEY,
+                backend_constants.PUBLIC_CONFIG_MAP_NAME,
+                namespace,
+                e,
+                backend_constants.CONTROL_PLANE_NAMESPACE_ENV,
+            )
+        else:
+            logger.debug('KFP control plane version: %s', version)
 
     # ------------------------------------------------------------------
     # Pipeline operations

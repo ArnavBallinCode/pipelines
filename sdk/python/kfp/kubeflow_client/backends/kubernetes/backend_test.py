@@ -22,8 +22,9 @@ import tempfile
 import warnings
 from dataclasses import dataclass, field
 from typing import Any
-from unittest.mock import MagicMock, Mock, mock_open, patch
+from unittest.mock import ANY, MagicMock, Mock, mock_open, patch
 
+import kubernetes
 import pytest
 
 import kfp.server_api
@@ -2689,3 +2690,183 @@ def test__resolve_experiment_id(backend, test_case):
                 test_case.expected_error, match=test_case.expected_error_match
             ):
                 backend._resolve_experiment_id(experiment)
+
+
+# ------------------------------------------------------------------
+# test_resolve_control_plane_namespace
+# ------------------------------------------------------------------
+
+
+@pytest.fixture
+def clean_control_plane_env(monkeypatch):
+    """Clear the variables that select an endpoint or a control plane."""
+    for name in (
+        'KF_PIPELINES_ENDPOINT',
+        'KUBEFLOW_PIPELINES_NAMESPACE',
+        'KUBEFLOW_SYSTEM_NAMESPACE',
+    ):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+@pytest.mark.parametrize(
+    'test_case',
+    [
+        TestCase(
+            name='component variable wins',
+            config={
+                'KUBEFLOW_PIPELINES_NAMESPACE': 'kfp',
+                'KUBEFLOW_SYSTEM_NAMESPACE': 'shared',
+            },
+            expected_output='kfp',
+        ),
+        TestCase(
+            name='shared variable is the fallback',
+            config={'KUBEFLOW_SYSTEM_NAMESPACE': 'shared'},
+            expected_output='shared',
+        ),
+        TestCase(
+            name='empty variables are ignored',
+            config={
+                'KUBEFLOW_PIPELINES_NAMESPACE': '',
+                'KUBEFLOW_SYSTEM_NAMESPACE': '',
+            },
+            expected_output='kubeflow',
+        ),
+        TestCase(name='default', expected_output='kubeflow'),
+    ],
+    ids=lambda tc: tc.name,
+)
+def test_resolve_control_plane_namespace(clean_control_plane_env, test_case):
+    for name, value in test_case.config.items():
+        clean_control_plane_env.setenv(name, value)
+    assert utils.resolve_control_plane_namespace() == test_case.expected_output
+
+
+# ------------------------------------------------------------------
+# test_verify_backend
+# ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'test_case',
+    [
+        TestCase(
+            name='version is published',
+            config={'data': {'kubeflow_pipelines_version': 'v2.18.1'}},
+            expected_output={'read_from': 'kubeflow'},
+        ),
+        TestCase(
+            name='namespace override is used for the lookup',
+            config={
+                'data': {'kubeflow_pipelines_version': 'v2.18.1'},
+                'env': {'KUBEFLOW_PIPELINES_NAMESPACE': 'kfp'},
+            },
+            expected_output={'read_from': 'kfp'},
+        ),
+        TestCase(
+            name='ConfigMap is missing',
+            config={'error': kubernetes.client.ApiException(status=404)},
+            expected_output={
+                'read_from': 'kubeflow',
+                'warning': "in namespace 'kubeflow'",
+            },
+        ),
+        TestCase(
+            name='version key is missing',
+            config={'data': {'other': 'value'}},
+            expected_output={
+                'read_from': 'kubeflow',
+                'warning': "'kubeflow_pipelines_version'",
+            },
+        ),
+        TestCase(
+            name='ConfigMap has no data',
+            config={'data': None},
+            expected_output={
+                'read_from': 'kubeflow',
+                'warning': "'kubeflow_pipelines_version'",
+            },
+        ),
+        TestCase(
+            name='unreachable API server reports one warning',
+            config={'healthz_error': ConnectionError('refused')},
+            expected_output={'warning': 'KFP API server is not reachable'},
+        ),
+        TestCase(
+            name='explicit base_url may be another cluster',
+            config={'base_url': 'https://kfp.example.com'},
+            expected_output={},
+        ),
+        TestCase(
+            name='endpoint variable may be another cluster',
+            config={
+                'env': {'KF_PIPELINES_ENDPOINT': 'https://kfp.example.com'}
+            },
+            expected_output={},
+        ),
+        TestCase(
+            name='no Kubernetes configuration',
+            config={'no_kube_config': True},
+            expected_output={},
+        ),
+    ],
+    ids=lambda tc: tc.name,
+)
+def test_verify_backend(clean_control_plane_env, caplog, test_case):
+    """Client creation checks the control plane and never raises."""
+    config = test_case.config
+    for name, value in config.get('env', {}).items():
+        clean_control_plane_env.setenv(name, value)
+
+    not_configured = kubernetes.config.ConfigException('not configured')
+    core_api = Mock()
+    core_api.read_namespaced_config_map.return_value = Mock(
+        data=config.get('data')
+    )
+    core_api.read_namespaced_config_map.side_effect = config.get('error')
+
+    with (
+        patch(f'{_AUTH_MODULE}.apply_in_cluster_credentials'),
+        patch(
+            'kubernetes.config.load_incluster_config',
+            side_effect=not_configured,
+        ),
+        patch(
+            'kubernetes.config.load_kube_config',
+            side_effect=(
+                not_configured if config.get('no_kube_config') else None
+            ),
+        ),
+        patch('kubernetes.client.CoreV1Api', return_value=core_api),
+        patch.object(
+            kfp.server_api.HealthzServiceApi,
+            'healthz_service_get_healthz',
+            side_effect=config.get('healthz_error'),
+        ),
+        caplog.at_level(logging.WARNING, logger=_BACKEND_MODULE),
+    ):
+        KubernetesBackend(
+            KubernetesBackendConfig(
+                base_url=config.get('base_url'), namespace='user-ns'
+            )
+        )
+
+    expected = test_case.expected_output
+    if 'read_from' in expected:
+        core_api.read_namespaced_config_map.assert_called_once_with(
+            name='kubeflow-pipelines-public',
+            namespace=expected['read_from'],
+            _request_timeout=ANY,
+        )
+    else:
+        core_api.read_namespaced_config_map.assert_not_called()
+
+    messages = [
+        r.getMessage() for r in caplog.records if r.name == _BACKEND_MODULE
+    ]
+    if 'warning' in expected:
+        assert len(messages) == 1
+        assert expected['warning'] in messages[0]
+    else:
+        assert messages == []
